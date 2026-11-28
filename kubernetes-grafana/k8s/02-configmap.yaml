@@ -1,0 +1,103 @@
+# Configuración de Grafana como código (provisioning). Cada réplica arranca con
+# la misma fuente de datos y el mismo dashboard: los pods son intercambiables.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: grafana-config
+  namespace: grafana
+data:
+  # Fuente de datos de prueba incluida en Grafana (genera series aleatorias).
+  # $HOSTNAME = nombre del pod: así el dashboard muestra qué réplica te atiende.
+  datasources.yaml: |
+    apiVersion: 1
+    datasources:
+      - name: Datos de prueba · pod $HOSTNAME
+        uid: testdata
+        type: grafana-testdata-datasource
+        isDefault: true
+        editable: false
+
+  dashboards.yaml: |
+    apiVersion: 1
+    providers:
+      - name: practica-kubernetes
+        folder: Kubernetes
+        type: file
+        disableDeletion: true
+        options:
+          path: /var/lib/grafana/dashboards
+
+  demo.json: |
+    {
+      "uid": "k8s-deployment-replicaset",
+      "title": "Práctica Kubernetes · Deployment y ReplicaSet",
+      "tags": ["kubernetes", "practica"],
+      "schemaVersion": 39,
+      "editable": false,
+      "refresh": "10s",
+      "time": { "from": "now-30m", "to": "now" },
+      "templating": {
+        "list": [
+          {
+            "name": "ds",
+            "label": "Atendido por",
+            "type": "datasource",
+            "query": "grafana-testdata-datasource",
+            "refresh": 1,
+            "hide": 0,
+            "current": {},
+            "options": [],
+            "regex": ""
+          }
+        ]
+      },
+      "panels": [
+        {
+          "id": 1,
+          "type": "text",
+          "title": "¿Qué estás viendo?",
+          "gridPos": { "h": 5, "w": 24, "x": 0, "y": 0 },
+          "options": {
+            "mode": "markdown",
+            "content": "Esta instancia de **Grafana** corre en **Kubernetes** como un **Deployment** con varias réplicas. El Deployment crea un **ReplicaSet**, y el ReplicaSet mantiene siempre el número de **pods** pedido: si uno muere, crea otro. Arriba, *Atendido por* muestra el **pod** que respondió a tu navegador. Los datos de los paneles son simulados (fuente *TestData*)."
+          }
+        },
+        {
+          "id": 2,
+          "type": "timeseries",
+          "title": "Solicitudes por segundo (simulado)",
+          "gridPos": { "h": 9, "w": 16, "x": 0, "y": 5 },
+          "datasource": { "type": "grafana-testdata-datasource", "uid": "${ds}" },
+          "targets": [ { "refId": "A", "scenarioId": "random_walk", "seriesCount": 3, "datasource": { "type": "grafana-testdata-datasource", "uid": "${ds}" } } ]
+        },
+        {
+          "id": 3,
+          "type": "stat",
+          "title": "Usuarios activos (simulado)",
+          "gridPos": { "h": 9, "w": 8, "x": 16, "y": 5 },
+          "datasource": { "type": "grafana-testdata-datasource", "uid": "${ds}" },
+          "options": { "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false }, "colorMode": "background", "graphMode": "area" },
+          "targets": [ { "refId": "A", "scenarioId": "random_walk", "seriesCount": 1, "min": 50, "max": 500, "datasource": { "type": "grafana-testdata-datasource", "uid": "${ds}" } } ]
+        },
+        {
+          "id": 4,
+          "type": "gauge",
+          "title": "Uso de CPU (simulado)",
+          "gridPos": { "h": 8, "w": 12, "x": 0, "y": 14 },
+          "datasource": { "type": "grafana-testdata-datasource", "uid": "${ds}" },
+          "fieldConfig": { "defaults": { "unit": "percent", "min": 0, "max": 100, "thresholds": { "mode": "absolute", "steps": [ { "color": "green", "value": null }, { "color": "orange", "value": 70 }, { "color": "red", "value": 90 } ] } }, "overrides": [] },
+          "options": { "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false } },
+          "targets": [ { "refId": "A", "scenarioId": "random_walk", "seriesCount": 1, "min": 0, "max": 100, "datasource": { "type": "grafana-testdata-datasource", "uid": "${ds}" } } ]
+        },
+        {
+          "id": 5,
+          "type": "bargauge",
+          "title": "Memoria por servicio (simulado)",
+          "gridPos": { "h": 8, "w": 12, "x": 12, "y": 14 },
+          "datasource": { "type": "grafana-testdata-datasource", "uid": "${ds}" },
+          "fieldConfig": { "defaults": { "unit": "percent", "min": 0, "max": 100 }, "overrides": [] },
+          "options": { "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false }, "orientation": "horizontal", "displayMode": "gradient" },
+          "targets": [ { "refId": "A", "scenarioId": "random_walk", "seriesCount": 4, "min": 10, "max": 95, "datasource": { "type": "grafana-testdata-datasource", "uid": "${ds}" } } ]
+        }
+      ]
+    }

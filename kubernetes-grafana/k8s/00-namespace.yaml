@@ -1,0 +1,7 @@
+# Espacio de nombres aislado para todo lo de Grafana
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: grafana
+  labels:
+    practica: deployment-replicaset

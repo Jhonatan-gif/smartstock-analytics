@@ -1,0 +1,19 @@
+# EXPOSICIÓN: un Service reparte el tráfico entre los pods con label app=grafana,
+# sin importar cuál ReplicaSet los creó. NodePort 30300 -> http://localhost:3030
+apiVersion: v1
+kind: Service
+metadata:
+  name: grafana
+  namespace: grafana
+spec:
+  type: NodePort
+  selector:
+    app: grafana
+  # Cada réplica guarda su propia sesión: la afinidad mantiene a cada
+  # navegador en el mismo pod para que el inicio de sesión no se pierda.
+  sessionAffinity: ClientIP
+  ports:
+    - name: http
+      port: 3000
+      targetPort: http
+      nodePort: 30300

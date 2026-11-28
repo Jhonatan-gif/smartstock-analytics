@@ -1,0 +1,29 @@
+# COMPARACIÓN: un ReplicaSet creado directamente, sin Deployment.
+# Mantiene el número de réplicas igual que antes, pero si le cambias la imagen
+# NO actualiza los pods que ya existen (no hay rolling update ni rollback).
+# Por eso en la práctica se usa siempre un Deployment.
+apiVersion: apps/v1
+kind: ReplicaSet
+metadata:
+  name: grafana-rs-solo
+  namespace: grafana
+  labels:
+    app: grafana-rs-solo
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: grafana-rs-solo     # label distinta: no se mezcla con el Deployment
+  template:
+    metadata:
+      labels:
+        app: grafana-rs-solo
+    spec:
+      containers:
+        - name: grafana
+          image: grafana/grafana:11.3.0
+          ports:
+            - containerPort: 3000
+          resources:
+            requests: { cpu: 50m, memory: 128Mi }
+            limits: { cpu: 300m, memory: 384Mi }

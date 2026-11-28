@@ -1,0 +1,72 @@
+# DEPLOYMENT de Grafana.
+# El Deployment NO crea los pods directamente: crea un ReplicaSet, y el
+# ReplicaSet crea y vigila los pods (replicas: 3). Al cambiar la imagen, el
+# Deployment crea un ReplicaSet NUEVO y pasa los pods de uno a otro (rolling update).
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: grafana
+  namespace: grafana
+  labels:
+    app: grafana
+  annotations:
+    kubernetes.io/change-cause: "Versión inicial: Grafana 11.3.0"
+spec:
+  replicas: 3                  # el ReplicaSet mantiene siempre 3 pods
+  revisionHistoryLimit: 5      # ReplicaSets viejos que se guardan para poder hacer rollback
+  minReadySeconds: 5           # un pod nuevo debe estar 5 s listo antes de seguir
+  selector:
+    matchLabels:
+      app: grafana             # los pods que este Deployment/ReplicaSet controla
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1              # como máximo 1 pod extra durante la actualización
+      maxUnavailable: 0        # nunca baja de 3 pods disponibles: sin caída
+  template:                    # PLANTILLA de los pods
+    metadata:
+      labels:
+        app: grafana
+    spec:
+      securityContext:
+        fsGroup: 472           # usuario "grafana" de la imagen
+      containers:
+        - name: grafana
+          image: grafana/grafana:11.3.0
+          ports:
+            - name: http
+              containerPort: 3000
+          env:
+            - name: GF_SECURITY_ADMIN_USER
+              valueFrom: { secretKeyRef: { name: grafana-admin, key: usuario } }
+            - name: GF_SECURITY_ADMIN_PASSWORD
+              valueFrom: { secretKeyRef: { name: grafana-admin, key: clave } }
+            - name: GF_AUTH_ANONYMOUS_ENABLED        # ver el dashboard sin iniciar sesión
+              value: "true"
+            - name: GF_AUTH_ANONYMOUS_ORG_ROLE
+              value: Viewer
+            - name: GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH
+              value: /var/lib/grafana/dashboards/demo.json
+            - name: GF_ANALYTICS_REPORTING_ENABLED
+              value: "false"
+          readinessProbe:      # recibe tráfico solo cuando responde
+            httpGet: { path: /api/health, port: http }
+            initialDelaySeconds: 5
+            periodSeconds: 5
+          livenessProbe:       # si deja de responder, Kubernetes reinicia el contenedor
+            httpGet: { path: /api/health, port: http }
+            initialDelaySeconds: 30
+            periodSeconds: 10
+          resources:
+            requests: { cpu: 100m, memory: 128Mi }
+            limits: { cpu: 500m, memory: 512Mi }
+          volumeMounts:
+            - { name: datos, mountPath: /var/lib/grafana }
+            - { name: config, mountPath: /etc/grafana/provisioning/datasources/datasources.yaml, subPath: datasources.yaml }
+            - { name: config, mountPath: /etc/grafana/provisioning/dashboards/dashboards.yaml, subPath: dashboards.yaml }
+            - { name: config, mountPath: /var/lib/grafana/dashboards/demo.json, subPath: demo.json }
+      volumes:
+        - name: datos          # datos locales de cada réplica (se pierden al recrear el pod)
+          emptyDir: {}
+        - name: config
+          configMap: { name: grafana-config }
