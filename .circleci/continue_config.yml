@@ -1,0 +1,657 @@
+# =============================================================================
+#  SmartStock Analytics — CircleCI · Pipeline CI/CD (traslado del Jenkinsfile)
+#  Estrategia de branching: GitFlow (feature/*, develop, release/*, hotfix/*, main)
+#
+#  Estrategias de optimización:
+#   1. Paralelismo        -> los workflows backend y frontend corren a la vez y,
+#                            dentro de cada uno, lint / audit / pruebas en paralelo
+#   2. Caché              -> node_modules por checksum de package-lock, binario
+#                            de Cypress, sonar-scanner y capas Docker (opcional)
+#   3. Ejecución selectiva-> workflows condicionados por run-backend/run-frontend
+#                            (calculados en config.yml) + filtros por rama
+#   4. Modularidad        -> executors, commands y jobs parametrizados por módulo
+#
+#  Notificaciones (Discord): fallo de cualquier job, CI exitoso, aprobación
+#  pendiente para producción y despliegue realizado.
+# =============================================================================
+version: 2.1
+
+# -----------------------------------------------------------------------------
+# Parámetros que llegan desde el workflow de setup (detectar-cambios.sh)
+# -----------------------------------------------------------------------------
+parameters:
+  run-backend:
+    type: boolean
+    default: false
+  run-frontend:
+    type: boolean
+    default: false
+  docker-layer-caching:
+    type: boolean
+    default: false # DLC consume créditos extra; activarlo para comparar tiempos
+
+# -----------------------------------------------------------------------------
+# Executors (equivalente a NODE_IMAGE / CYPRESS_IMAGE del Jenkinsfile)
+# -----------------------------------------------------------------------------
+executors:
+  node:
+    docker:
+      - image: cimg/node:20.18
+    resource_class: medium
+    working_directory: ~/project
+  node-navegador:
+    docker:
+      - image: cimg/node:20.18-browsers
+    resource_class: medium
+    working_directory: ~/project
+  base:
+    docker:
+      - image: cimg/base:2024.12
+    resource_class: small
+    working_directory: ~/project
+
+# -----------------------------------------------------------------------------
+# Commands reutilizables (equivalente a la Shared Library vars/*.groovy)
+# -----------------------------------------------------------------------------
+commands:
+
+  # notifyChat.groovy
+  notificar:
+    parameters:
+      estado:
+        type: enum
+        enum: [exito, fallo, aprobacion, despliegue]
+      cuando:
+        type: enum
+        enum: [on_success, on_fail, always]
+        default: on_success
+      detalle:
+        type: string
+        default: ""
+    steps:
+      - run:
+          name: Notificar (<< parameters.estado >>)
+          when: << parameters.cuando >>
+          command: |
+            if [ -z "${DISCORD_WEBHOOK:-}" ]; then
+              echo "notificar: sin DISCORD_WEBHOOK configurado, se omite"
+              exit 0
+            fi
+            case "<< parameters.estado >>" in
+              exito)      titulo="✅ CI exitoso" ;;
+              fallo)      titulo="❌ Falló el job ${CIRCLE_JOB}" ;;
+              aprobacion) titulo="⏸️ Esperando aprobación para producción" ;;
+              despliegue) titulo="🚀 Despliegue realizado" ;;
+            esac
+            url="https://app.circleci.com/pipelines/workflows/${CIRCLE_WORKFLOW_ID}"
+            msg="${titulo} · **SmartStock CircleCI** · \`${CIRCLE_BRANCH}\` · build #${CIRCLE_BUILD_NUM}"
+            detalle="<< parameters.detalle >>"
+            [ -n "$detalle" ] && msg="${msg}\n${detalle}"
+            msg="${msg}\n${url}"
+            jq -n --arg c "$(printf '%b' "$msg")" '{content: $c}' \
+              | curl -sS --retry 3 -H "Content-Type: application/json" -d @- "$DISCORD_WEBHOOK" -o /dev/null \
+              || echo "notificar: no se pudo enviar (no detiene el pipeline)"
+
+  # isProtectedBranch.groovy: detiene el job (sin fallo) si la rama no aplica
+  solo-ramas-protegidas-o-pr:
+    steps:
+      - run:
+          name: ¿Rama protegida o Pull Request?
+          command: |
+            if [[ "$CIRCLE_BRANCH" =~ ^(main|develop|release/.+|hotfix/.+)$ ]] || [ -n "${CIRCLE_PULL_REQUEST:-}" ]; then
+              echo "Rama ${CIRCLE_BRANCH}: se ejecuta"
+            else
+              echo "Rama ${CIRCLE_BRANCH} sin PR: se omite (feedback rápido en feature/*)"
+              circleci-agent step halt
+            fi
+
+  # npmInstallCached.groovy
+  instalar-dependencias:
+    parameters:
+      modulo:
+        type: string
+    steps:
+      - restore_cache:
+          name: Restaurar caché de node_modules (<< parameters.modulo >>)
+          keys:
+            - v1-nm-{{ arch }}-node20-<< parameters.modulo >>-{{ checksum "<< parameters.modulo >>/package-lock.json" }}
+      - run:
+          name: npm ci (solo si no hubo cache HIT)
+          working_directory: << parameters.modulo >>
+          environment:
+            CYPRESS_INSTALL_BINARY: "0" # el binario se instala (y cachea) en el job E2E
+          command: |
+            if [ -d node_modules ]; then
+              echo "♻️  Cache HIT (<< parameters.modulo >>): se omite npm ci"
+            else
+              echo "🐢 Cache MISS (<< parameters.modulo >>): npm ci"
+              npm ci --prefer-offline --no-audit --no-fund
+            fi
+      - save_cache:
+          name: Guardar caché de node_modules (<< parameters.modulo >>)
+          key: v1-nm-{{ arch }}-node20-<< parameters.modulo >>-{{ checksum "<< parameters.modulo >>/package-lock.json" }}
+          paths:
+            - << parameters.modulo >>/node_modules
+
+  preparar-modulo:
+    steps:
+      - checkout
+      - attach_workspace:
+          at: ~/project
+
+# -----------------------------------------------------------------------------
+# Jobs parametrizados por módulo (un solo job sirve para backend y frontend)
+# -----------------------------------------------------------------------------
+jobs:
+
+  dependencias:
+    parameters:
+      modulo:
+        type: string
+    executor: node
+    steps:
+      - checkout
+      - instalar-dependencias:
+          modulo: << parameters.modulo >>
+      - persist_to_workspace:
+          root: ~/project
+          paths:
+            - << parameters.modulo >>/node_modules
+      - notificar:
+          estado: fallo
+          cuando: on_fail
+
+  lint:
+    parameters:
+      modulo:
+        type: string
+    executor: node
+    steps:
+      - preparar-modulo
+      - run:
+          name: ESLint · << parameters.modulo >>
+          working_directory: << parameters.modulo >>
+          command: npm run lint
+      - notificar:
+          estado: fallo
+          cuando: on_fail
+
+  # securityAudit.groovy — en Jenkins deja el build UNSTABLE; CircleCI no tiene
+  # ese estado, así que se reporta como artefacto sin detener el pipeline.
+  auditoria:
+    parameters:
+      modulo:
+        type: string
+    executor: node
+    steps:
+      - checkout
+      - run:
+          name: npm audit · << parameters.modulo >>
+          working_directory: << parameters.modulo >>
+          command: |
+            mkdir -p ~/reportes
+            if npm audit --omit=dev --audit-level=high | tee ~/reportes/audit-<< parameters.modulo >>.txt; then
+              echo "Sin vulnerabilidades altas"
+            else
+              echo "⚠️ Vulnerabilidades altas detectadas (ver artefacto audit-<< parameters.modulo >>.txt)"
+            fi
+      - store_artifacts:
+          path: ~/reportes
+          destination: auditoria
+      - notificar:
+          estado: fallo
+          cuando: on_fail
+
+  pruebas:
+    parameters:
+      modulo:
+        type: string
+    executor: node
+    steps:
+      - preparar-modulo
+      - run:
+          name: Pruebas unitarias · << parameters.modulo >>
+          working_directory: << parameters.modulo >>
+          command: npm run test:ci
+      - store_test_results:
+          path: << parameters.modulo >>/reports
+      - store_artifacts:
+          path: << parameters.modulo >>/coverage
+          destination: cobertura-<< parameters.modulo >>
+      - persist_to_workspace:
+          root: ~/project
+          paths:
+            - << parameters.modulo >>/coverage
+      - notificar:
+          estado: fallo
+          cuando: on_fail
+
+  # sonarScan.groovy + waitForQualityGate (sonar.qualitygate.wait=true)
+  sonar:
+    parameters:
+      modulo:
+        type: string
+      fuentes:
+        type: string
+        default: src
+      pruebas:
+        type: string
+      inclusiones-pruebas:
+        type: string
+        default: "**/*.test.js,**/*.test.jsx"
+      exclusiones:
+        type: string
+        default: "**/node_modules/**,**/coverage/**,**/dist/**,**/*.test.js,**/*.test.jsx"
+    executor: node
+    steps:
+      - solo-ramas-protegidas-o-pr
+      - run:
+          name: ¿SonarQube/SonarCloud configurado?
+          command: |
+            if [ -z "${SONAR_TOKEN:-}" ]; then
+              echo "Sin SONAR_TOKEN: se omite el análisis"
+              circleci-agent step halt
+            fi
+      - preparar-modulo
+      - restore_cache:
+          name: Restaurar caché de sonar-scanner
+          keys:
+            - v1-sonar-scanner-6.2.1.4610
+      - run:
+          name: Descargar sonar-scanner (solo si no está en caché)
+          command: |
+            if [ -x ~/sonar-scanner/bin/sonar-scanner ]; then
+              echo "♻️  sonar-scanner desde caché"
+            else
+              curl -sSLo /tmp/scanner.zip \
+                https://binaries.sonarsource.com/Distribution/sonar-scanner-cli/sonar-scanner-cli-6.2.1.4610-linux-x64.zip
+              unzip -q /tmp/scanner.zip -d /tmp
+              mv /tmp/sonar-scanner-6.2.1.4610-linux-x64 ~/sonar-scanner
+            fi
+      - save_cache:
+          name: Guardar caché de sonar-scanner
+          key: v1-sonar-scanner-6.2.1.4610
+          paths:
+            - ~/sonar-scanner
+      - run:
+          name: Análisis + Quality Gate · << parameters.modulo >>
+          working_directory: << parameters.modulo >>
+          command: |
+            args=(
+              -Dsonar.host.url="${SONAR_HOST_URL:-https://sonarcloud.io}"
+              -Dsonar.token="$SONAR_TOKEN"
+              -Dsonar.projectKey="${SONAR_PROJECT_PREFIX:-smartstock}-<< parameters.modulo >>"
+              -Dsonar.projectName="SmartStock Analytics · << parameters.modulo >>"
+              -Dsonar.projectVersion="${CIRCLE_BUILD_NUM}"
+              -Dsonar.sourceEncoding=UTF-8
+              -Dsonar.sources="<< parameters.fuentes >>"
+              -Dsonar.tests="<< parameters.pruebas >>"
+              -Dsonar.test.inclusions="<< parameters.inclusiones-pruebas >>"
+              -Dsonar.exclusions="<< parameters.exclusiones >>"
+              -Dsonar.javascript.lcov.reportPaths=coverage/lcov.info
+              -Dsonar.qualitygate.wait=true
+              -Dsonar.qualitygate.timeout=300
+            )
+            [ -n "${SONAR_ORGANIZATION:-}" ] && args+=(-Dsonar.organization="$SONAR_ORGANIZATION")
+            ~/sonar-scanner/bin/sonar-scanner "${args[@]}"
+      - notificar:
+          estado: fallo
+          cuando: on_fail
+
+  bundle-frontend:
+    executor: node
+    steps:
+      - preparar-modulo
+      - run:
+          name: vite build
+          working_directory: frontend
+          command: npm run build
+      - store_artifacts:
+          path: frontend/dist
+          destination: frontend-dist
+      - persist_to_workspace:
+          root: ~/project
+          paths:
+            - frontend/dist
+      - notificar:
+          estado: fallo
+          cuando: on_fail
+
+  e2e-cypress:
+    executor: node-navegador
+    steps:
+      - preparar-modulo
+      - restore_cache:
+          name: Restaurar caché del binario de Cypress
+          keys:
+            - v1-cypress-{{ arch }}-{{ checksum "frontend/package-lock.json" }}
+      - run:
+          name: Instalar binario de Cypress (si no está en caché)
+          working_directory: frontend
+          command: npx cypress verify || npx cypress install
+      - save_cache:
+          name: Guardar caché del binario de Cypress
+          key: v1-cypress-{{ arch }}-{{ checksum "frontend/package-lock.json" }}
+          paths:
+            - ~/.cache/Cypress
+      - run:
+          name: Cypress E2E
+          working_directory: frontend
+          command: npm run e2e:ci
+      - store_artifacts:
+          path: frontend/cypress/videos
+          destination: cypress-videos
+      - store_artifacts:
+          path: frontend/cypress/screenshots
+          destination: cypress-screenshots
+      - notificar:
+          estado: fallo
+          cuando: on_fail
+
+  # dockerBuild.groovy
+  imagen-docker:
+    parameters:
+      modulo:
+        type: string
+    executor: base
+    environment:
+      DOCKER_BUILDKIT: "1"
+    steps:
+      - checkout
+      - setup_remote_docker:
+          docker_layer_caching: << pipeline.parameters.docker-layer-caching >>
+      - run:
+          name: docker build · smartstock-<< parameters.modulo >>
+          command: |
+            nombre="smartstock-<< parameters.modulo >>"
+            tag="${CIRCLE_BRANCH//\//-}-${CIRCLE_SHA1:0:7}"
+            cache_from=""
+            if [ -n "${DOCKERHUB_USERNAME:-}" ] && [ -n "${DOCKERHUB_TOKEN:-}" ]; then
+              echo "$DOCKERHUB_TOKEN" | docker login -u "$DOCKERHUB_USERNAME" --password-stdin
+              nombre="${DOCKERHUB_USERNAME}/${nombre}"
+              # caché de capas desde el registro (los agentes de CircleCI son efímeros)
+              docker pull "${nombre}:latest" && cache_from="--cache-from ${nombre}:latest" || true
+            fi
+            docker build $cache_from \
+              --build-arg BUILDKIT_INLINE_CACHE=1 \
+              -t "${nombre}:${tag}" -t "${nombre}:latest" \
+              << parameters.modulo >>
+            echo "🐳 Imagen lista: ${nombre}:${tag}"
+            if [ -n "${DOCKERHUB_USERNAME:-}" ] && [ -n "${DOCKERHUB_TOKEN:-}" ]; then
+              docker push "${nombre}:${tag}"
+              docker push "${nombre}:latest"
+            fi
+      - notificar:
+          estado: fallo
+          cuando: on_fail
+
+  # deploy.groovy — Deploy Hook (Render, Railway...). Sin hook se simula.
+  desplegar:
+    parameters:
+      modulo:
+        type: string
+      entorno:
+        type: enum
+        enum: [staging, production]
+    executor: base
+    steps:
+      - run:
+          name: Desplegar << parameters.modulo >> a << parameters.entorno >>
+          command: |
+            var="DEPLOY_HOOK_$(echo '<< parameters.entorno >>_<< parameters.modulo >>' | tr '[:lower:]' '[:upper:]')"
+            hook="${!var:-}"
+            if [ -z "$hook" ]; then
+              echo "ℹ️ Variable ${var} no configurada: despliegue a << parameters.entorno >> simulado (commit ${CIRCLE_SHA1:0:7})"
+            else
+              curl -fsS -X POST "$hook" -o /dev/null -w "Deploy hook HTTP %{http_code}\n"
+            fi
+      - notificar:
+          estado: despliegue
+          detalle: "<< parameters.modulo >> → << parameters.entorno >>"
+      - notificar:
+          estado: fallo
+          cuando: on_fail
+
+  avisar-aprobacion:
+    parameters:
+      modulo:
+        type: string
+    executor: base
+    steps:
+      - run: echo "Esperando aprobación manual para desplegar << parameters.modulo >> a producción"
+      - notificar:
+          estado: aprobacion
+          detalle: "Aprobar el job aprobar-produccion-<< parameters.modulo >> en CircleCI"
+
+  resultado-ci:
+    parameters:
+      modulo:
+        type: string
+    executor: base
+    steps:
+      - run: echo "Lint, auditoría, pruebas y análisis de << parameters.modulo >> completados"
+      - notificar:
+          estado: exito
+          detalle: "Módulo << parameters.modulo >>: lint + audit + pruebas + Sonar OK"
+
+  # Entrega continua a KUBERNETES: levanta un clúster efímero con kind dentro de
+  # la VM de CircleCI, despliega ambas imágenes y ejecuta la prueba de humo.
+  # Va DESPUÉS de ci-ok-<modulo>: si lint/pruebas/Sonar fallan, no se despliega.
+  desplegar-kubernetes:
+    parameters:
+      omitir:
+        type: boolean
+        default: false
+        description: true en el workflow frontend cuando backend también cambió (despliega solo uno)
+    machine:
+      image: ubuntu-2204:current # VM con Docker nativo (kind necesita Docker)
+    resource_class: medium
+    environment:
+      KIND_VERSION: v0.24.0
+      KUBECTL_VERSION: v1.31.2
+    steps:
+      - when:
+          condition: << parameters.omitir >>
+          steps:
+            - run:
+                name: Despliegue a cargo del workflow backend
+                command: |
+                  echo "Backend y frontend cambiaron: el despliegue en Kubernetes lo hace el workflow backend"
+                  circleci-agent step halt
+      - checkout
+      - run:
+          name: Instalar kind y kubectl
+          command: |
+            curl -sSLo kind "https://kind.sigs.k8s.io/dl/${KIND_VERSION}/kind-linux-amd64"
+            curl -sSLo kubectl "https://dl.k8s.io/release/${KUBECTL_VERSION}/bin/linux/amd64/kubectl"
+            chmod +x kind kubectl && sudo mv kind kubectl /usr/local/bin/
+            kind version && kubectl version --client
+      - run:
+          name: Crear clúster Kubernetes (kind)
+          command: kind create cluster --name smartstock --wait 120s
+      - run:
+          name: Construir imágenes Docker
+          command: |
+            docker build -t smartstock-backend:ci backend
+            docker build -t smartstock-frontend:ci frontend
+      - run:
+          name: Cargar imágenes en el clúster
+          command: kind load docker-image smartstock-backend:ci smartstock-frontend:ci --name smartstock
+      - run:
+          name: kubectl apply (desplegar)
+          command: |
+            kubectl apply -f k8s/namespace.yaml
+            kubectl apply -f k8s/backend.yaml -f k8s/frontend.yaml
+            kubectl -n smartstock annotate deploy/backend deploy/frontend \
+              kubernetes.io/change-cause="CircleCI build ${CIRCLE_BUILD_NUM} · ${CIRCLE_SHA1:0:7}" --overwrite
+      - run:
+          name: Esperar rollout
+          command: |
+            kubectl -n smartstock rollout status deploy/backend --timeout=180s
+            kubectl -n smartstock rollout status deploy/frontend --timeout=180s
+      - run:
+          name: Prueba de humo
+          command: bash k8s/smoke-test.sh
+      - run:
+          name: Estado del clúster (evidencia)
+          when: always
+          command: |
+            mkdir -p ~/k8s-evidencia
+            kubectl -n smartstock get all -o wide | tee ~/k8s-evidencia/get-all.txt
+            kubectl -n smartstock describe deploy | tee ~/k8s-evidencia/describe-deploy.txt > /dev/null
+            kubectl -n smartstock logs -l app=smartstock-backend --tail=50 > ~/k8s-evidencia/logs-backend.txt 2>&1 || true
+      - store_artifacts:
+          path: ~/k8s-evidencia
+          destination: kubernetes
+      - notificar:
+          estado: despliegue
+          detalle: "Kubernetes (kind): backend + frontend desplegados y prueba de humo OK"
+      - notificar:
+          estado: fallo
+          cuando: on_fail
+
+  sin-cambios:
+    executor: base
+    steps:
+      - run: echo "No hubo cambios en backend/ ni frontend/, no se ejecuta ningún módulo"
+
+# -----------------------------------------------------------------------------
+# Workflows (uno por módulo, se ejecutan en paralelo e independientes)
+# -----------------------------------------------------------------------------
+workflows:
+
+  backend:
+    when: << pipeline.parameters.run-backend >>
+    jobs:
+      - dependencias:
+          name: deps-backend
+          modulo: backend
+      - lint:
+          name: lint-backend
+          modulo: backend
+          requires: [deps-backend]
+      - auditoria:
+          name: audit-backend
+          modulo: backend
+      - pruebas:
+          name: jest-backend
+          modulo: backend
+          requires: [deps-backend]
+      - sonar:
+          name: sonar-backend
+          modulo: backend
+          pruebas: tests
+          requires: [jest-backend]
+      - resultado-ci:
+          name: ci-ok-backend
+          modulo: backend
+          requires: [lint-backend, audit-backend, sonar-backend]
+      - desplegar-kubernetes:
+          name: deploy-kubernetes-backend
+          requires: [ci-ok-backend]
+      - imagen-docker:
+          name: docker-backend
+          modulo: backend
+          requires: [lint-backend, sonar-backend]
+          # Filtros GitFlow (anchors YAML reutilizados en el resto del archivo)
+          filters: &ramas-protegidas
+            branches:
+              only: [main, develop, /release\/.*/, /hotfix\/.*/]
+      - desplegar:
+          name: deploy-staging-backend
+          modulo: backend
+          entorno: staging
+          requires: [docker-backend]
+          filters: &solo-develop
+            branches:
+              only: develop
+      - avisar-aprobacion:
+          name: aviso-aprobacion-backend
+          modulo: backend
+          requires: [docker-backend]
+          filters: &solo-main
+            branches:
+              only: main
+      - aprobar-produccion-backend:
+          type: approval
+          requires: [aviso-aprobacion-backend]
+          filters: *solo-main
+      - desplegar:
+          name: deploy-prod-backend
+          modulo: backend
+          entorno: production
+          requires: [aprobar-produccion-backend]
+          filters: *solo-main
+
+  frontend:
+    when: << pipeline.parameters.run-frontend >>
+    jobs:
+      - dependencias:
+          name: deps-frontend
+          modulo: frontend
+      - lint:
+          name: lint-frontend
+          modulo: frontend
+          requires: [deps-frontend]
+      - auditoria:
+          name: audit-frontend
+          modulo: frontend
+      - pruebas:
+          name: vitest-frontend
+          modulo: frontend
+          requires: [deps-frontend]
+      - bundle-frontend:
+          name: bundle-frontend
+          requires: [deps-frontend]
+      - sonar:
+          name: sonar-frontend
+          modulo: frontend
+          pruebas: src
+          exclusiones: "**/node_modules/**,**/coverage/**,**/dist/**,src/test/**,**/*.test.js,**/*.test.jsx"
+          requires: [vitest-frontend]
+      - resultado-ci:
+          name: ci-ok-frontend
+          modulo: frontend
+          requires: [lint-frontend, audit-frontend, sonar-frontend, bundle-frontend]
+      - desplegar-kubernetes:
+          name: deploy-kubernetes-frontend
+          omitir: << pipeline.parameters.run-backend >>
+          requires: [ci-ok-frontend]
+      - imagen-docker:
+          name: docker-frontend
+          modulo: frontend
+          requires: [lint-frontend, sonar-frontend]
+          filters: *ramas-protegidas
+      - e2e-cypress:
+          name: e2e-frontend
+          requires: [bundle-frontend, vitest-frontend]
+          filters: *ramas-protegidas
+      - desplegar:
+          name: deploy-staging-frontend
+          modulo: frontend
+          entorno: staging
+          requires: [docker-frontend, e2e-frontend]
+          filters: *solo-develop
+      - avisar-aprobacion:
+          name: aviso-aprobacion-frontend
+          modulo: frontend
+          requires: [docker-frontend, e2e-frontend]
+          filters: *solo-main
+      - aprobar-produccion-frontend:
+          type: approval
+          requires: [aviso-aprobacion-frontend]
+          filters: *solo-main
+      - desplegar:
+          name: deploy-prod-frontend
+          modulo: frontend
+          entorno: production
+          requires: [aprobar-produccion-frontend]
+          filters: *solo-main
+
+  sin-cambios:
+    when:
+      and:
+        - not: << pipeline.parameters.run-backend >>
+        - not: << pipeline.parameters.run-frontend >>
+    jobs:
+      - sin-cambios
