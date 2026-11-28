@@ -73,7 +73,10 @@ winget install Kubernetes.kind
 ```
 Cierra y abre la terminal, y prueba `kind version`.
 
-### 3.3 Levantar Jenkins (CI)
+### 3.3 Integrar esta rama en develop
+Jenkins usa el `Jenkinsfile` de cada rama, y el trigger de Spinnaker vigila `develop`. Haz un PR `develop ← feature/spinnaker` en GitHub y **Merge** (Create a merge commit), igual que hiciste con CircleCI.
+
+### 3.4 Levantar Jenkins (CI)
 Sigue [INSTRUCTIVO.md](../INSTRUCTIVO.md) sección 2. En resumen:
 ```powershell
 cd pipeline-smartstock\infra
@@ -83,7 +86,7 @@ cd ..\..
 ```
 Jenkins queda en http://localhost:8081.
 
-### 3.4 Instalar Spinnaker (CD)
+### 3.5 Instalar Spinnaker (CD)
 Desde la raíz del repo:
 ```powershell
 powershell -ExecutionPolicy Bypass -File pipeline-smartstock\spinnaker\instalar-spinnaker.ps1
@@ -94,7 +97,7 @@ Comprueba:
 - http://localhost:9900 → Deck → **Applications → smartstock → Pipelines**: aparecen *Entrega continua* y *Rollback producción*.
 - `kubectl --context kind-spinnaker -n spinnaker get pods` → todos `Running`.
 
-### 3.5 Primer despliegue de prueba (sin Jenkins)
+### 3.6 Primer despliegue de prueba (sin Jenkins)
 ```powershell
 powershell -ExecutionPolicy Bypass -File pipeline-smartstock\spinnaker\publicar-imagenes.ps1 -Tag v1 -Desplegar
 ```
