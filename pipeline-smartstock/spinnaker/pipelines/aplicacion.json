@@ -1,0 +1,15 @@
+{
+  "job": [
+    {
+      "type": "createApplication",
+      "application": {
+        "name": "smartstock",
+        "email": "equipo@smartstock.local",
+        "cloudProviders": "kubernetes",
+        "description": "SmartStock Analytics — entrega continua con Spinnaker"
+      }
+    }
+  ],
+  "application": "smartstock",
+  "description": "Crear aplicación smartstock"
+}

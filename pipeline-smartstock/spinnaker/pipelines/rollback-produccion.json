@@ -1,0 +1,35 @@
+{
+  "id": "smartstock-rollback-produccion",
+  "application": "smartstock",
+  "name": "Rollback producción",
+  "description": "Vuelve backend y frontend de producción a la versión anterior",
+  "keepWaitingPipelines": false,
+  "limitConcurrent": true,
+  "triggers": [],
+  "stages": [
+    {
+      "refId": "1",
+      "requisiteStageRefIds": [],
+      "type": "undoRolloutManifest",
+      "name": "Rollback backend",
+      "account": "k8s-local",
+      "cloudProvider": "kubernetes",
+      "location": "smartstock-prod",
+      "manifestName": "deployment backend",
+      "mode": "static",
+      "numRevisionsBack": 1
+    },
+    {
+      "refId": "2",
+      "requisiteStageRefIds": [],
+      "type": "undoRolloutManifest",
+      "name": "Rollback frontend",
+      "account": "k8s-local",
+      "cloudProvider": "kubernetes",
+      "location": "smartstock-prod",
+      "manifestName": "deployment frontend",
+      "mode": "static",
+      "numRevisionsBack": 1
+    }
+  ]
+}

@@ -1,0 +1,61 @@
+# MinIO: almacenamiento compatible con S3 donde Front50 guarda las
+# aplicaciones y pipelines de Spinnaker (en la nube sería S3, GCS o Azure Blob).
+apiVersion: v1
+kind: Secret
+metadata:
+  name: minio
+  namespace: spinnaker
+stringData:
+  MINIO_ROOT_USER: spinnaker
+  MINIO_ROOT_PASSWORD: spinnaker-lab-123
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: minio
+  namespace: spinnaker
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: minio }
+  template:
+    metadata:
+      labels: { app: minio }
+    spec:
+      containers:
+        - name: minio
+          image: minio/minio:latest
+          args: [server, /data]
+          envFrom:
+            - secretRef: { name: minio }
+          ports:
+            - containerPort: 9000
+          readinessProbe:
+            httpGet: { path: /minio/health/ready, port: 9000 }
+            periodSeconds: 5
+          volumeMounts:
+            - { name: data, mountPath: /data }
+      volumes:
+        - name: data
+          persistentVolumeClaim: { claimName: minio-data }
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: minio-data
+  namespace: spinnaker
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests: { storage: 2Gi }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: minio
+  namespace: spinnaker
+spec:
+  selector: { app: minio }
+  ports:
+    - port: 9000
+      targetPort: 9000

@@ -166,6 +166,44 @@ pipeline {
         }
 
         // ------------------------------------------------------------------ 7
+        // Entrega a SPINNAKER (CD): publica las imágenes en el registro local del
+        // laboratorio y deja spinnaker.properties con las etiquetas. Spinnaker
+        // (trigger Jenkins sobre este job) lee el archivo y despliega esa versión.
+        // Si el laboratorio de Spinnaker no está encendido, se avisa y se sigue.
+        stage('Publicar imágenes · Spinnaker') {
+            when { expression { isProtectedBranch() } }
+            steps {
+                script {
+                    def registro = env.SPINNAKER_REGISTRY ?: 'localhost:5001'
+                    def props = ["IMAGE_TAG=${env.IMAGE_TAG}", "GIT_COMMIT=${env.GIT_COMMIT.take(7)}", "BRANCH=${env.BRANCH_NAME}"]
+                    ['backend', 'frontend'].each { modulo ->
+                        def clave = modulo.toUpperCase()
+                        def etiqueta = 'latest' // módulo sin cambios: se mantiene la última publicada
+                        if (env[clave + '_CHANGED'] == 'true') {
+                            def imagen = "${registro}/smartstock-${modulo}"
+                            int rc = sh(returnStatus: true, script: """
+                                docker tag smartstock-${modulo}:${env.IMAGE_TAG} ${imagen}:${env.IMAGE_TAG}
+                                docker tag smartstock-${modulo}:${env.IMAGE_TAG} ${imagen}:latest
+                                docker push -q ${imagen}:${env.IMAGE_TAG}
+                                docker push -q ${imagen}:latest
+                            """)
+                            if (rc == 0) {
+                                etiqueta = env.IMAGE_TAG
+                                echo "📦 Publicada ${imagen}:${etiqueta}"
+                            } else {
+                                echo "ℹ️ Registro ${registro} no disponible: ¿está encendido el laboratorio de Spinnaker?"
+                            }
+                        }
+                        props << "${clave}_TAG=${etiqueta}"
+                    }
+                    writeFile file: 'spinnaker.properties', text: props.join('\n') + '\n'
+                    archiveArtifacts artifacts: 'spinnaker.properties'
+                    echo "spinnaker.properties:\n${props.join('\n')}"
+                }
+            }
+        }
+
+        // ------------------------------------------------------------------ 8
         stage('Deploy · Staging') {
             when { branch 'develop' }
             steps { deploy(environment: 'staging', hookCredentialsId: 'render-hook-staging') }

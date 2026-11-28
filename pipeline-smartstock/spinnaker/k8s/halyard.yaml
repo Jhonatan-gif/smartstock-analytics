@@ -1,0 +1,48 @@
+# Halyard: el instalador oficial de Spinnaker, corriendo DENTRO del clúster.
+# Así Halyard y Spinnaker usan la cuenta de servicio del namespace (sin kubeconfig).
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: spinnaker
+---
+# Laboratorio: Spinnaker (y Halyard) administran todo el clúster.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: spinnaker-admin
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: cluster-admin
+subjects:
+  - kind: ServiceAccount
+    name: default
+    namespace: spinnaker
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: halyard
+  namespace: spinnaker
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: halyard }
+  template:
+    metadata:
+      labels: { app: halyard }
+    spec:
+      securityContext:
+        fsGroup: 1000 # usuario "spinnaker" de la imagen
+      containers:
+        - name: halyard
+          image: us-docker.pkg.dev/spinnaker-community/docker/halyard:stable
+          volumeMounts:
+            - { name: hal, mountPath: /home/spinnaker/.hal }
+          resources:
+            requests: { cpu: 100m, memory: 512Mi }
+      volumes:
+        # Si el pod se recrea, basta con volver a correr instalar-spinnaker.ps1
+        # (la configuración se vuelve a generar; lo desplegado no se pierde).
+        - name: hal
+          emptyDir: {}

@@ -1,0 +1,22 @@
+# Clúster Kubernetes local (kind) para el laboratorio de Spinnaker.
+#  - containerd lee los mirrors de /etc/containerd/certs.d: así el nodo puede
+#    descargar "localhost:5001/..." desde el registro local (contenedor kind-registry).
+#  - Puertos publicados en tu PC:
+#      9900 -> Deck  (interfaz web de Spinnaker)
+#      8084 -> Gate  (API de Spinnaker)
+#      8091 -> SmartStock en STAGING
+#      8092 -> SmartStock en PRODUCCIÓN
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+name: spinnaker
+containerdConfigPatches:
+  - |-
+    [plugins."io.containerd.grpc.v1.cri".registry]
+      config_path = "/etc/containerd/certs.d"
+nodes:
+  - role: control-plane
+    extraPortMappings:
+      - { containerPort: 30900, hostPort: 9900, protocol: TCP }
+      - { containerPort: 30884, hostPort: 8084, protocol: TCP }
+      - { containerPort: 30091, hostPort: 8091, protocol: TCP }
+      - { containerPort: 30092, hostPort: 8092, protocol: TCP }

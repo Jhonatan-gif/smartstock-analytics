@@ -1,4 +1,4 @@
-# =============================================================================
+﻿# =============================================================================
 #  Despliegue LOCAL en Kubernetes (kind) — mismo proceso que el job
 #  deploy-kubernetes de CircleCI, pero en tu PC. Útil para la demo en vivo.
 #
