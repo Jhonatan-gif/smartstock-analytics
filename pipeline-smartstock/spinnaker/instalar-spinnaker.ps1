@@ -59,6 +59,16 @@ if ($Borrar) {
     exit 0
 }
 
+# Recién instalado con winget, kind no está en el PATH de una terminal ya abierta: buscarlo
+if (-not (Get-Command kind -ErrorAction SilentlyContinue)) {
+    $winget = Join-Path $env:LOCALAPPDATA 'Microsoft\WinGet'
+    $kindExe = Get-ChildItem (Join-Path $winget 'Links'), (Join-Path $winget 'Packages') -Filter 'kind.exe' -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($kindExe) {
+        $env:Path = "$($kindExe.DirectoryName);$env:Path"
+        Write-Host "    (kind encontrado en $($kindExe.DirectoryName))"
+    }
+}
+
 foreach ($h in 'docker', 'kind', 'kubectl') {
     if (-not (Get-Command $h -ErrorAction SilentlyContinue)) { Stop-Error "falta '$h' (ver requisitos al inicio del script)" }
 }
