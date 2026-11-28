@@ -47,9 +47,9 @@ Grafana es **sin estado** si su configuración viene de archivos (*provisioning*
  Deployment "grafana"   (estrategia, historial de versiones)
    │  crea y administra
    ├── ReplicaSet grafana-79c668fb8   imagen 11.3.0   DESIRED 3   ← versión activa
-   │     ├── Pod grafana-79c668fb8-2txm9
-   │     ├── Pod grafana-79c668fb8-4pllm
-   │     └── Pod grafana-79c668fb8-ptdz8
+   │     ├── Pod grafana-79c668fb8-c8gzr
+   │     ├── Pod grafana-79c668fb8-ckvw7
+   │     └── Pod grafana-79c668fb8-fvwmh
    └── ReplicaSet grafana-f5c54bcd5   imagen 11.4.0   DESIRED 0   ← versión anterior/siguiente, guardada
                                         ▲
  Service "grafana" (NodePort 30300) ────┘ envía tráfico a todos los pods con label app=grafana
@@ -125,101 +125,38 @@ Para abrir Grafana: http://localhost:3030 (usuario `admin`, clave `Kubernetes202
 
 ## 6. Evidencias
 
-> Reemplazar cada 📸 por la captura correspondiente (guardar en `capturas/`). Las salidas mostradas son de una ejecución real.
+Capturas de una ejecución completa de `demo.ps1` (28/11/2026, clúster kind con Kubernetes v1.37.0).
 
 ### 6.1 Configuración: manifiestos aplicados
-```
-PS> kubectl apply -f kubernetes-grafana\k8s
-namespace/grafana created
-secret/grafana-admin created
-configmap/grafana-config created
-deployment.apps/grafana created
-service/grafana created
-deployment "grafana" successfully rolled out
-```
-📸 `capturas/01-apply.png`
+![Paso 1: kubectl apply y rollout completado](capturas/01-apply.png)
 
 ### 6.2 Deployment → ReplicaSet → Pods
-```
-NAME                      READY   UP-TO-DATE   AVAILABLE   IMAGES
-deployment.apps/grafana   3/3     3            3           grafana/grafana:11.3.0
-
-NAME                                DESIRED   CURRENT   READY
-replicaset.apps/grafana-79c668fb8   3         3         3
-
-NAME                          READY   STATUS
-pod/grafana-79c668fb8-2txm9   1/1     Running
-pod/grafana-79c668fb8-4pllm   1/1     Running
-pod/grafana-79c668fb8-ptdz8   1/1     Running
-
-Pod/grafana-79c668fb8-2txm9 --pertenece a--> ReplicaSet/grafana-79c668fb8 --pertenece a--> Deployment/grafana
-```
-El nombre de cada pod empieza con el de su ReplicaSet, y el `ownerReferences` confirma la cadena de dueños.
-📸 `capturas/02-deployment-replicaset-pods.png`
+El Deployment creó un ReplicaSet y este creó los 3 pods. El nombre de cada pod empieza con el de su ReplicaSet, y `ownerReferences` confirma la cadena de dueños.
+![Paso 2: Deployment, ReplicaSet y pods](capturas/02-deployment-replicaset-pods.png)
 
 ### 6.3 Exposición de la plataforma
-```
-NAME      TYPE       CLUSTER-IP     PORT(S)          SELECTOR
-grafana   NodePort   10.96.127.76   3000:30300/TCP   app=grafana
-
-NAME      ENDPOINTS
-grafana   10.244.0.5:3000,10.244.0.6:3000,10.244.0.7:3000
-```
-El Service tiene **3 endpoints**, uno por pod. En el navegador (http://localhost:3030) se abre el dashboard *Práctica Kubernetes · Deployment y ReplicaSet*. Arriba, **"Atendido por"** muestra el pod que respondió.
-📸 `capturas/03-service.png` · 📸 `capturas/03b-grafana-navegador.png`
+El Service tiene un endpoint por pod y publica Grafana en http://localhost:3030. En el dashboard, **"Atendido por"** muestra el pod que respondió.
+![Paso 3: Service NodePort](capturas/03-service.png)
+![Grafana en el navegador](capturas/03b-grafana-navegador.png)
 
 ### 6.4 Autorreparación (ReplicaSet)
-Se borra un pod y el ReplicaSet crea otro de inmediato para volver a 3:
-```
-PS> kubectl -n grafana delete pod grafana-79c668fb8-2txm9
-NAME                      READY   STATUS    AGE
-grafana-79c668fb8-4pllm   1/1     Running   59s
-grafana-79c668fb8-mjv2k   0/1     Running   3s     ← pod nuevo
-grafana-79c668fb8-ptdz8   1/1     Running   59s
-```
-📸 `capturas/04-autorreparacion.png`
+Se borra un pod y el ReplicaSet crea otro de inmediato para volver a 3.
+![Paso 4: autorreparación](capturas/04-autorreparacion.png)
 
 ### 6.5 Escalado
-```
-PS> kubectl -n grafana scale deployment grafana --replicas=5
-replicaset.apps/grafana-79c668fb8   DESIRED 5   CURRENT 5   READY 5
-```
 Escalar **no** crea un ReplicaSet nuevo: solo cambia `DESIRED` del existente.
-📸 `capturas/05-escalado.png`
+![Paso 5: escalado a 5](capturas/05-escalado.png)
 
 ### 6.6 Rolling update (nuevo ReplicaSet)
-```
-PS> kubectl -n grafana set image deployment/grafana grafana=grafana/grafana:11.4.0
-NAME                DESIRED   CURRENT   READY   IMAGES
-grafana-79c668fb8   0         0         0       grafana/grafana:11.3.0
-grafana-f5c54bcd5   5         5         5       grafana/grafana:11.4.0
-Versión que responde: Grafana 11.4.0
-```
-El Deployment creó un **ReplicaSet nuevo** y movió los pods de uno en uno, sin bajar de 5 disponibles. El viejo queda en 0 para poder volver atrás.
-📸 `capturas/06-rolling-update.png`
+El Deployment creó un **ReplicaSet nuevo** (11.4.0) y movió los pods de uno en uno. El viejo queda en 0 para poder volver atrás.
+![Paso 6: rolling update](capturas/06-rolling-update.png)
 
 ### 6.7 Historial y rollback
-```
-REVISION  CHANGE-CAUSE
-1         Versión inicial: Grafana 11.3.0
-2         Actualización a Grafana 11.4.0
-
-PS> kubectl -n grafana rollout undo deployment/grafana
-grafana-79c668fb8   5   5   5   grafana/grafana:11.3.0
-grafana-f5c54bcd5   0   0   0   grafana/grafana:11.4.0
-Versión que responde: Grafana 11.3.0
-```
-📸 `capturas/07-rollback.png`
+![Paso 7: historial y rollback](capturas/07-rollback.png)
 
 ### 6.8 Comparación: ReplicaSet sin Deployment
-```
-PS> kubectl -n grafana set image replicaset/grafana-rs-solo grafana=grafana/grafana:11.4.0
-POD                     IMAGEN                   ESTADO
-grafana-rs-solo-bqjm8   grafana/grafana:11.3.0   Running
-grafana-rs-solo-s6msw   grafana/grafana:11.3.0   Running
-```
 Los pods **siguen con 11.3.0**: un ReplicaSet solo garantiza la *cantidad* de pods y no actualiza los existentes. Por eso en la práctica siempre se usa un Deployment.
-📸 `capturas/08-replicaset-solo.png`
+![Paso 8: ReplicaSet sin Deployment](capturas/08-replicaset-solo.png)
 
 ---
 
