@@ -1,0 +1,7 @@
+# Espacio de nombres donde vive toda la aplicación
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: smartstock
+  labels:
+    app.kubernetes.io/part-of: smartstock-analytics

@@ -1,0 +1,49 @@
+# =============================================================================
+#  SmartStock Analytics — CircleCI · Workflow de SETUP (configuración dinámica)
+#
+#  1. Detecta qué módulos cambiaron (equivalente a detectChanges.groovy).
+#  2. Continúa el pipeline con .circleci/continue_config.yml pasando los
+#     parámetros run-backend / run-frontend (EJECUCIÓN SELECTIVA).
+#
+#  Requisito: Project Settings → Advanced → "Enable dynamic config using
+#  setup workflows" activado.
+# =============================================================================
+version: 2.1
+
+setup: true
+
+jobs:
+  detectar-cambios:
+    docker:
+      - image: cimg/base:2024.12
+    resource_class: small
+    steps:
+      - checkout
+      - run:
+          name: Detectar módulos modificados
+          command: bash .circleci/scripts/detectar-cambios.sh > /tmp/parametros.json
+      - run:
+          name: Continuar pipeline con continue_config.yml
+          command: |
+            jq -n \
+              --arg key "$CIRCLE_CONTINUATION_KEY" \
+              --rawfile config .circleci/continue_config.yml \
+              --slurpfile params /tmp/parametros.json \
+              '{"continuation-key": $key, "configuration": $config, "parameters": $params[0]}' \
+              > /tmp/continuacion.json
+
+            http_code=$(curl -sS -o /tmp/respuesta.txt -w '%{http_code}' \
+              -X POST -H "Content-Type: application/json" \
+              --data @/tmp/continuacion.json \
+              https://circleci.com/api/v2/pipeline/continue)
+
+            cat /tmp/respuesta.txt; echo
+            if [ "$http_code" -ge 300 ]; then
+              echo "Error al continuar el pipeline (HTTP $http_code)"
+              exit 1
+            fi
+
+workflows:
+  setup:
+    jobs:
+      - detectar-cambios
