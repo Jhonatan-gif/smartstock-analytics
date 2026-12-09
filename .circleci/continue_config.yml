@@ -72,25 +72,41 @@ commands:
       - run:
           name: Notificar (<< parameters.estado >>)
           when: << parameters.cuando >>
+          # Canales: ntfy.sh (push al navegador/celular, sin cuenta; siempre activo)
+          # y Discord (solo si existe la variable DISCORD_WEBHOOK en el proyecto).
+          # Suscribirse: https://ntfy.sh/<NTFY_TOPIC> o app ntfy -> "Subscribe to topic"
+          environment:
+            NTFY_TOPIC_DEFECTO: smartstock-ci-ce91074939
           command: |
-            if [ -z "${DISCORD_WEBHOOK:-}" ]; then
-              echo "notificar: sin DISCORD_WEBHOOK configurado, se omite"
-              exit 0
-            fi
+            topic="${NTFY_TOPIC:-$NTFY_TOPIC_DEFECTO}"
             case "<< parameters.estado >>" in
-              exito)      titulo="✅ CI exitoso" ;;
-              fallo)      titulo="❌ Falló el job ${CIRCLE_JOB}" ;;
-              aprobacion) titulo="⏸️ Esperando aprobación para producción" ;;
-              despliegue) titulo="🚀 Despliegue realizado" ;;
+              exito)      titulo="CI exitoso";                         emoji="✅"; tag="white_check_mark"; prio=3 ;;
+              fallo)      titulo="Falló el job ${CIRCLE_JOB}";        emoji="❌"; tag="x";                prio=5 ;;
+              aprobacion) titulo="Esperando aprobación para producción"; emoji="⏸️"; tag="pause_button";   prio=4 ;;
+              despliegue) titulo="Despliegue realizado";               emoji="🚀"; tag="rocket";           prio=3 ;;
             esac
             url="https://app.circleci.com/pipelines/workflows/${CIRCLE_WORKFLOW_ID}"
-            msg="${titulo} · **SmartStock CircleCI** · \`${CIRCLE_BRANCH}\` · build #${CIRCLE_BUILD_NUM}"
+            texto="Rama ${CIRCLE_BRANCH} · build #${CIRCLE_BUILD_NUM} · job ${CIRCLE_JOB}"
             detalle="<< parameters.detalle >>"
-            [ -n "$detalle" ] && msg="${msg}\n${detalle}"
-            msg="${msg}\n${url}"
-            jq -n --arg c "$(printf '%b' "$msg")" '{content: $c}' \
-              | curl -sS --retry 3 -H "Content-Type: application/json" -d @- "$DISCORD_WEBHOOK" -o /dev/null \
-              || echo "notificar: no se pudo enviar (no detiene el pipeline)"
+            [ -n "$detalle" ] && texto="${texto}"$'\n'"${detalle}"
+
+            # 1) ntfy.sh
+            jq -n --arg topic "$topic" --arg title "$titulo" --arg msg "$texto" --arg tag "$tag" \
+                  --argjson prio "$prio" --arg url "$url" \
+                  '{topic: $topic, title: $title, message: $msg, tags: [$tag], priority: $prio, click: $url}' \
+              | curl -sS --retry 3 -H "Content-Type: application/json" -d @- https://ntfy.sh -o /dev/null \
+              && echo "notificar: enviado a ntfy.sh/${topic} (${titulo})" \
+              || echo "notificar: no se pudo enviar a ntfy (no detiene el pipeline)"
+
+            # 2) Discord (opcional)
+            if [ -n "${DISCORD_WEBHOOK:-}" ]; then
+              jq -n --arg c "${emoji} ${titulo}"$'\n'"${texto}"$'\n'"${url}" '{content: $c}' \
+                | curl -sS --retry 3 -H "Content-Type: application/json" -d @- "$DISCORD_WEBHOOK" -o /dev/null \
+                && echo "notificar: enviado a Discord" \
+                || echo "notificar: no se pudo enviar a Discord (no detiene el pipeline)"
+            else
+              echo "notificar: sin DISCORD_WEBHOOK, solo ntfy"
+            fi
 
   # isProtectedBranch.groovy: detiene el job (sin fallo) si la rama no aplica
   solo-ramas-protegidas-o-pr:

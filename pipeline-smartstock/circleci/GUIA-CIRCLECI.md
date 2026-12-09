@@ -87,7 +87,8 @@ Para un clúster real (EKS, GKE, AKS) solo cambiarían los pasos 1–3: autentic
 
 | Variable | Para qué |
 |---|---|
-| `DISCORD_WEBHOOK` | Notificaciones (Discord → Canal → Integraciones → Webhooks → Copiar URL) |
+| `NTFY_TOPIC` | Tema de ntfy.sh para las notificaciones (por defecto `smartstock-ci-ce91074939`) |
+| `DISCORD_WEBHOOK` | Notificaciones también a Discord (Canal → Integraciones → Webhooks → Copiar URL) |
 | `SONAR_TOKEN` | Token de SonarCloud (My Account → Security) |
 | `SONAR_ORGANIZATION` | Clave de la organización en SonarCloud |
 | `SONAR_PROJECT_PREFIX` | Prefijo de los proyectos; se crean `<prefijo>-backend` y `<prefijo>-frontend` |
@@ -99,6 +100,11 @@ Para un clúster real (EKS, GKE, AKS) solo cambiarían los pasos 1–3: autentic
 > **SonarCloud:** en https://sonarcloud.io → *Analyze new project* → crear manualmente los proyectos `<prefijo>-backend` y `<prefijo>-frontend` y, en cada uno, **Administration → Analysis Method → desactivar "Automatic Analysis"** (si no, rechaza el análisis desde CI).
 
 ## 5. Notificaciones
+
+El command `notificar` publica cada aviso en **ntfy.sh** (notificaciones push, sin cuenta) y, si existe `DISCORD_WEBHOOK`, también en Discord.
+
+- **Ver los avisos:** abrir https://ntfy.sh/smartstock-ci-ce91074939 en el navegador, o instalar la app **ntfy** (Android/iOS) → *Subscribe to topic* → `smartstock-ci-ce91074939`.
+- Cada aviso trae el estado, la rama, el número de build y un enlace al workflow en CircleCI; los fallos llegan con prioridad máxima.
 
 | Estado | Cuándo se envía | Job |
 |---|---|---|
