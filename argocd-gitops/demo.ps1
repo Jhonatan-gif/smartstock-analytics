@@ -116,7 +116,10 @@ if (-not $SinCambioGit) {
     [IO.File]::WriteAllText($dep, $txt, (New-Object Text.UTF8Encoding $false))
     Invoke-Mostrar git -C $Raiz diff --stat
     git -C $Raiz add $dep
-    git -C $Raiz commit -q -m "gitops: smartstock-api versión $nueva"
+    # Si Git no tiene identidad configurada en esta PC, se usa la del autor
+    $id = @()
+    if (-not (git -C $Raiz config user.name)) { $id = @('-c', 'user.name=Jhonatan Tipan', '-c', 'user.email=138954254+Jhonatan-gif@users.noreply.github.com') }
+    git -C $Raiz @id commit -q -m "gitops: smartstock-api versión $nueva"
     Invoke-Mostrar git -C $Raiz push -q origin HEAD
     $commit = (git -C $Raiz rev-parse HEAD).Substring(0, 7)
     Write-Nota "Commit $commit subido. Argo CD revisa el repositorio cada 30 s..."
