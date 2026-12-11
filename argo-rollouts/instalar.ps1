@@ -41,7 +41,7 @@ if ($LASTEXITCODE -ne 0) { Stop-Error 'Docker Desktop no está encendido' }
 Write-Paso "1/4 Clúster Kubernetes '$Cluster'"
 if ((kind get clusters 2>$null) -notcontains $Cluster) {
     # kind falla si hay varios clústeres encendidos: se detienen los otros (no se borran)
-    $otros = docker ps --format '{{.Names}}' | Where-Object { $_ -like '*-control-plane' }
+    $otros = @(docker ps --format '{{.Names}}' | Where-Object { $_ -like '*-control-plane' })
     if ($otros) { Write-Host "    deteniendo otros clústeres kind: $($otros -join ', ') (docker start <nombre> los reactiva)"; docker stop @otros | Out-Null }
     kind create cluster --config (Join-Path $Aqui 'infra\kind-rollouts.yaml') --wait 180s
     if ($LASTEXITCODE -ne 0) { Stop-Error 'no se pudo crear el clúster' }
