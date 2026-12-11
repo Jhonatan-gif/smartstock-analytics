@@ -1,0 +1,13 @@
+# Clúster local (kind) para el taller de Argo Rollouts.
+#   8097 -> app canary            8098 -> blue-green (active)
+#   8099 -> blue-green (preview)  8100 -> dashboard de Argo Rollouts
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+name: rollouts-lab
+nodes:
+  - role: control-plane
+    extraPortMappings:
+      - { containerPort: 30097, hostPort: 8097, protocol: TCP }
+      - { containerPort: 30098, hostPort: 8098, protocol: TCP }
+      - { containerPort: 30099, hostPort: 8099, protocol: TCP }
+      - { containerPort: 30100, hostPort: 8100, protocol: TCP }

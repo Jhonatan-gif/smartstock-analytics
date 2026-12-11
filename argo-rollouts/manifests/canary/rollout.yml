@@ -1,0 +1,42 @@
+# Rollout con estrategia CANARY (reemplaza al Deployment).
+# El tráfico hacia la versión nueva sube de 20 % en 20 %, con pausas entre etapas.
+# Sin service mesh, el % se logra por número de pods: 5 réplicas -> cada 20 % = 1 pod.
+# Autor: Jhonatan Tipan
+apiVersion: argoproj.io/v1alpha1
+kind: Rollout
+metadata:
+  name: app-canary
+  labels:
+    app: app-canary
+spec:
+  replicas: 5
+  revisionHistoryLimit: 5
+  selector:
+    matchLabels:
+      app: app-canary
+  template:
+    metadata:
+      labels:
+        app: app-canary
+    spec:
+      containers:
+        - name: app
+          image: argoproj/rollouts-demo:blue      # v1 (azul). v2 = :yellow
+          ports:
+            - name: http
+              containerPort: 8080
+          resources:
+            requests: { cpu: 10m, memory: 32Mi }
+            limits: { cpu: 100m, memory: 64Mi }
+  strategy:
+    canary:
+      steps:
+        - setWeight: 20
+        - pause: {}                 # pausa SIN tiempo: espera la promoción manual
+        - setWeight: 40
+        - pause: { duration: 60s }  # 1 minuto para validar manualmente
+        - setWeight: 60
+        - pause: { duration: 60s }
+        - setWeight: 80
+        - pause: {}                 # última validación: otra promoción manual
+        # al terminar los pasos queda al 100 %
