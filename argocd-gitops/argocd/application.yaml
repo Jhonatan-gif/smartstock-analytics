@@ -1,0 +1,31 @@
+# Aplicación de Argo CD: el repositorio Git es la fuente de verdad.
+# Argo CD vigila la carpeta argocd-gitops/manifests de la rama feature/argocd-gitops
+# y aplica cualquier cambio en el clúster de forma automática.
+# Autor: Jhonatan Tipan
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: smartstock-api
+  namespace: argocd
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/Jhonatan-gif/smartstock-analytics.git
+    targetRevision: feature/argocd-gitops
+    path: argocd-gitops/manifests
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: smartstock
+  syncPolicy:
+    automated:            # Automated Sync
+      prune: true         # borra del clúster lo que se borre del repo
+      selfHeal: true      # deshace cambios manuales hechos fuera de Git
+    syncOptions:
+      - CreateNamespace=true
+      - RespectIgnoreDifferences=true
+  # El HPA cambia spec.replicas: Argo CD no debe "corregirlo" de vuelta a 2
+  ignoreDifferences:
+    - group: apps
+      kind: Deployment
+      jsonPointers:
+        - /spec/replicas

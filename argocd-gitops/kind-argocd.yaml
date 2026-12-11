@@ -1,0 +1,11 @@
+# Clúster local (kind) para la práctica de Argo CD.
+#   localhost:8095 -> aplicación (Service NodePort 30081)
+#   localhost:8096 -> interfaz de Argo CD (NodePort 30080)
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+name: argocd-lab
+nodes:
+  - role: control-plane
+    extraPortMappings:
+      - { containerPort: 30081, hostPort: 8095, protocol: TCP }
+      - { containerPort: 30080, hostPort: 8096, protocol: TCP }

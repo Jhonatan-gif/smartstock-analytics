@@ -1,0 +1,17 @@
+# Service NodePort: da acceso a la API desde fuera del clúster.
+# Autor: Jhonatan Tipan
+apiVersion: v1
+kind: Service
+metadata:
+  name: smartstock-api
+  labels:
+    app: smartstock-api
+spec:
+  type: NodePort
+  selector:
+    app: smartstock-api            # envía el tráfico a los pods con esta etiqueta
+  ports:
+    - name: http
+      port: 80                     # puerto del Service dentro del clúster
+      targetPort: http             # puerto del contenedor (3001)
+      nodePort: 30081              # puerto en el nodo -> kind lo publica en localhost:8095

@@ -1,0 +1,50 @@
+# Deployment de la API de SmartStock (Node.js/Express), gestionado por Argo CD.
+# Autor: Jhonatan Tipan
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: smartstock-api
+  labels:
+    app: smartstock-api
+    tier: backend
+spec:
+  replicas: 2                      # réplicas iniciales; luego el HPA decide (2 a 5)
+  selector:
+    matchLabels:
+      app: smartstock-api          # el Deployment controla los pods con esta etiqueta
+  template:
+    metadata:
+      labels:
+        app: smartstock-api        # debe coincidir con el selector
+        tier: backend
+        version: "1.0"
+    spec:
+      containers:
+        - name: api
+          image: smartstock-backend:1.0.0
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 3001  # puerto expuesto por la aplicación
+          env:
+            - name: NODE_ENV
+              value: production
+            - name: PORT
+              value: "3001"
+            - name: APP_VERSION
+              value: "1.0"
+          resources:
+            requests:              # lo que el pod reserva; el HPA calcula el % sobre esto
+              cpu: 100m
+              memory: 64Mi
+            limits:                # tope máximo que puede consumir
+              cpu: 250m
+              memory: 256Mi
+          readinessProbe:
+            httpGet: { path: /api/health, port: http }
+            initialDelaySeconds: 3
+            periodSeconds: 5
+          livenessProbe:
+            httpGet: { path: /api/health, port: http }
+            initialDelaySeconds: 15
+            periodSeconds: 10

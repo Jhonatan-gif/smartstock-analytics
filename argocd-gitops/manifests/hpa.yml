@@ -1,0 +1,25 @@
+# Horizontal Pod Autoscaler: escala smartstock-api entre 2 y 5 réplicas
+# para mantener el uso de CPU alrededor del 50 % de lo pedido (requests.cpu).
+# Requiere Metrics Server en el clúster.
+# Autor: Jhonatan Tipan
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: smartstock-api
+spec:
+  scaleTargetRef:                  # asociado al Deployment
+    apiVersion: apps/v1
+    kind: Deployment
+    name: smartstock-api
+  minReplicas: 2
+  maxReplicas: 5
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: 50
+  behavior:
+    scaleDown:
+      stabilizationWindowSeconds: 60   # baja réplicas 1 min después de que cae la carga (por defecto 5 min)
