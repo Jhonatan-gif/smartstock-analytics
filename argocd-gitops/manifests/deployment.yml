@@ -17,7 +17,7 @@ spec:
       labels:
         app: smartstock-api        # debe coincidir con el selector
         tier: backend
-        version: "1.0"
+        version: "2.0"
     spec:
       containers:
         - name: api
@@ -32,7 +32,7 @@ spec:
             - name: PORT
               value: "3001"
             - name: APP_VERSION
-              value: "1.0"
+              value: "2.0"
           resources:
             requests:              # lo que el pod reserva; el HPA calcula el % sobre esto
               cpu: 100m
