@@ -29,7 +29,8 @@ Se libera una versión nueva sin afectar de golpe a los usuarios, con un recurso
 
 | Archivo | Qué hace |
 |---|---|
-| `manifests/canary/rollout.yml`, `service.yml` | Rollout canary y su Service NodePort (`localhost:8097`) |
+| `manifests/canary/rollout.yml`, `service.yml` | Rollout canary y su Service interno |
+| `manifests/canary/web.yml` | nginx delante de la app canary (`localhost:8097`): abre una conexión nueva por petición para que el navegador muestre la mezcla real de versiones |
 | `manifests/bluegreen/rollout.yml`, `services.yml` | Rollout blue-green y sus Services active / preview |
 | `infra/kind-rollouts.yaml`, `infra/dashboard-nodeport.yaml` | Clúster local y dashboard en `localhost:8100` |
 | `instalar.ps1` | Crea el clúster e instala Argo Rollouts v1.10.2, el dashboard y las apps en v1 |

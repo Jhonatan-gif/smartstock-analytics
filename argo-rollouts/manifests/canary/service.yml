@@ -1,16 +1,15 @@
 # Service de la app canary: reparte el tráfico entre TODOS los pods (v1 y v2),
 # así el porcentaje de pods de cada versión es el porcentaje de tráfico.
-# http://localhost:8097
+# Se publica en http://localhost:8097 a través de canary-web (web.yml).
 apiVersion: v1
 kind: Service
 metadata:
   name: app-canary
 spec:
-  type: NodePort
+  type: ClusterIP
   selector:
     app: app-canary
   ports:
     - name: http
       port: 80
       targetPort: http
-      nodePort: 30097
