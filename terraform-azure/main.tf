@@ -132,6 +132,12 @@ resource "azurerm_linux_virtual_machine" "vm" {
 
   # La VM se crea cuando el grupo de seguridad ya la protege
   depends_on = [azurerm_network_interface_security_group_association.nic_nsg]
+
+  # Las directivas de la suscripción pueden agregar una identidad a la VM;
+  # se ignora para que Terraform no intente quitarla en cada apply
+  lifecycle {
+    ignore_changes = [identity]
+  }
 }
 
 # 9. Salida: IP pública de la VM
