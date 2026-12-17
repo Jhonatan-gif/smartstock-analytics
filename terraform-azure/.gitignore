@@ -1,0 +1,7 @@
+# El estado puede contener datos sensibles: nunca se sube
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+crash.log
+# .terraform.lock.hcl SÍ se sube: fija la versión exacta del proveedor
